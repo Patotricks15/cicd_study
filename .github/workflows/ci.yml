@@ -1,0 +1,70 @@
+name: CI and delivery
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Bash tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Validate script syntax
+        shell: bash
+        run: |
+          bash -n scripts/backup.sh
+          bash -n tests/test_backup.sh
+
+      - name: Run tests
+        shell: bash
+        run: bash tests/test_backup.sh
+
+  delivery:
+    name: Build artifact
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Prepare sample data
+        shell: bash
+        run: |
+          mkdir -p production-data/config
+          printf 'environment=production\n' > production-data/config/application.env
+          printf 'record_id,status\n1001,active\n' > production-data/records.csv
+
+      - name: Create and verify backup
+        shell: bash
+        run: |
+          mkdir -p dist
+          bash scripts/backup.sh production-data dist/production-data.tar.gz
+          cd dist
+          sha256sum --check production-data.tar.gz.sha256
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: production-backup-${{ github.sha }}
+          path: |
+            dist/production-data.tar.gz
+            dist/production-data.tar.gz.sha256
+          if-no-files-found: error
+          retention-days: 7
